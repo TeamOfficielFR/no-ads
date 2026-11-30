@@ -189,6 +189,57 @@
     } catch (e) {}
   });
 
+  /* ---------- 1a. Pubs en cours de video retirees des donnees (1.29, telephone) ----------
+     La pub du DEBUT n'est pas touchee (elle est sautee comme IgeBlock, ca marche). Seules les pubs prevues PLUS TARD
+     dans la video sont retirees de la reponse du lecteur : YouTube ne coupe plus la video, pas d'ecran noir. */
+  var MILIEU = IGE && !TV, nMil = 0;
+  try { if (window.__lwMilieu === false) MILIEU = false; } catch (e) {}
+  function retirerMilieu(o, d) {
+    if (!MILIEU || !ACTIF || !o || typeof o !== 'object' || d > 4) return o;
+    try {
+      if (o.adPlacements || o.adSlots) {
+        var n = 0;
+        ['adPlacements', 'adSlots'].forEach(function (k) {
+          if (!Array.isArray(o[k]) || !o[k].length) return;
+          var g = o[k].filter(estDebut);
+          if (g.length !== o[k].length) { n += o[k].length - g.length; o[k] = g; }
+        });
+        if (n) {
+          if (nMil++ < 40) LOG('pubs en cours de video retirees : ' + n + (o.videoDetails ? ' (' + o.videoDetails.videoId + ')' : ''));
+          for (var b = 0; b < n && b < 5; b++) bump();
+        }
+      }
+      if (o.playerResponse) retirerMilieu(o.playerResponse, d + 1);
+      if (o.response) retirerMilieu(o.response, d + 1);
+      if (Array.isArray(o)) for (var j = 0; j < o.length && j < 10; j++) retirerMilieu(o[j], d + 1);
+    } catch (e) {}
+    return o;
+  }
+  if (MILIEU) {
+    try { JSON.parse = function () { return retirerMilieu(jp.apply(this, arguments), 0); }; } catch (e) {}
+    try {
+      var rjm = Response.prototype.json;
+      Response.prototype.json = function () { return rjm.apply(this, arguments).then(function (r) { return retirerMilieu(r, 0); }); };
+    } catch (e) {}
+    try {
+      var xrm = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+      if (xrm && xrm.get) Object.defineProperty(XMLHttpRequest.prototype, 'response', {
+        configurable: true, enumerable: xrm.enumerable,
+        get: function () {
+          var r = xrm.get.call(this);
+          if (r && typeof r === 'object' && this.responseType === 'json' && this.readyState === 4) { try { retirerMilieu(r, 0); } catch (e) {} }
+          return r;
+        }
+      });
+    } catch (e) {}
+    ['ytInitialPlayerResponse', 'playerResponse'].forEach(function (n) {
+      try {
+        var v = typeof window[n] === 'object' ? retirerMilieu(window[n], 0) : window[n];
+        Object.defineProperty(window, n, { configurable: true, get: function () { return v; }, set: function (x) { v = (x && typeof x === 'object') ? retirerMilieu(x, 0) : x; } });
+      } catch (e) {}
+    });
+  }
+
   /* ---------- 1b. Evite l'attente factice du debut de video (methode d'uBlock Origin) ---------- */
   // Pour certains comptes avec bloqueur, YouTube retarde le premier flux video de la duree d'une pub (ecran noir).
   // On ajoute "isInlinePlaybackNoAd" dans la requete du lecteur : le serveur n'envoie alors ni pub ni attente.
