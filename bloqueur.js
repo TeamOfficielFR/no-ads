@@ -722,8 +722,42 @@
     var pl = v && v.closest && v.closest('.html5-video-player');
     return !!(pl && (pl.classList.contains('ad-showing') || pl.classList.contains('ad-interrupting')));
   }
+  // 1.27 : pubs en cours de video. Quand la video reprend apres la pub, YouTube garde parfois la classe "pub" un instant :
+  // la VRAIE video etait alors envoyee a la fin (et tout recommencait). On reconnait maintenant la vraie video
+  // (meme source, ou meme duree que la video) et on n'y touche jamais comme a une pub.
+  var srcContenu = '', dureeContenu = 0, dureeId = null, sautMilieu = 0;
+  function dureeVideo() {
+    var id = idPage();
+    try {
+      var pl = document.getElementById('movie_player'), r = pl && typeof pl.getPlayerResponse === 'function' ? pl.getPlayerResponse() : null;
+      var l = r && r.videoDetails && +r.videoDetails.lengthSeconds;
+      if (l > 0 && (!id || r.videoDetails.videoId === id)) return l;
+    } catch (e) {}
+    return dureeId === id ? dureeContenu : 0;
+  }
+  function estContenu(v) {
+    var src = ''; try { src = v.currentSrc || v.src || ''; } catch (e) {}
+    if (srcContenu && src === srcContenu) return true;
+    var L = dureeVideo();
+    return !!(L > 30 && isFinite(v.duration) && Math.abs(v.duration - L) < 2);
+  }
+  // pub glissee dans le flux de la video (meme lecteur, meme source) : on avance seulement de la duree restante de la pub
+  function resteAnnonce(p) {
+    var l = p ? p.querySelectorAll('[class*="ad-duration"],[class*="ad-preview"],[class*="ad-badge"],[class*="ad-text"],[class*="ad-simple"]') : [];
+    for (var i = 0; i < l.length; i++) { var m = /(\d{1,2}):(\d{2})/.exec(l[i].textContent || ''); if (m) return +m[1] * 60 + +m[2]; }
+    return 0;
+  }
   function finPub(v) {
     if (!ACTIF || TV || !v || !pubIci(v)) return false;
+    if (estContenu(v)) {
+      var r = resteAnnonce(v.closest('.html5-video-player'));
+      if (r > 0 && Date.now() - sautMilieu > 1500) {
+        sautMilieu = Date.now();
+        LOG('pub dans le flux de la video : saut de ' + r + ' s');
+        try { v.currentTime = v.currentTime + r + 0.3; } catch (e) {}
+      }
+      return true;
+    }
     try { if (!(isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.05)) v.currentTime = 1e4; } catch (e) {}
     return true;
   }
@@ -798,7 +832,13 @@
     var d = Date.now() - pubT0, dur = v.duration;
     if (!TV) {
       // comme IgeBlock : pas d'appui sur la pub ni de fausse fin. Au bout de 8 s seulement, la video est redemandee.
-      if (d > 8000 && pubEtape < 4 && id && typeof p.loadVideoById === 'function') {
+      var milieu = tContenuId === id && tContenu > 5;
+      if (d > 4000 && pubEtape < 3 && milieu) {
+        pubEtape = 3;
+        LOG('pub en cours de video bloquee ' + (d / 1000).toFixed(1) + ' s -> lecture demandee au lecteur');
+        try { if (typeof p.playVideo === 'function') p.playVideo(); } catch (e) {}
+      }
+      if (d > 8000 && pubEtape < 4 && id && !milieu && typeof p.loadVideoById === 'function') {
         pubEtape = 4;
         var t0 = (tContenuId === id ? Math.floor(tContenu) : 0) || parseInt(new URLSearchParams(location.search).get('t'), 10) || 0;
         LOG('pub bloquee ' + (d / 1000).toFixed(1) + ' s -> nouvelle demande de la video (t=' + t0 + ')');
@@ -988,7 +1028,7 @@
       try { remettreSon(p, v); } catch (e) {}
       try { boutonSon(p, v); } catch (e) {}
       var idc = idPage();
-      if (v && idc) { try { if (!v.paused && v.currentTime > 0.5) { tContenu = v.currentTime; tContenuId = idc; } } catch (e) {} }
+      if (v && idc) { try { if (!v.paused && v.currentTime > 0.5) { tContenu = v.currentTime; tContenuId = idc; srcContenu = v.currentSrc || v.src || ''; if (isFinite(v.duration) && v.duration > 0) { dureeContenu = v.duration; dureeId = idc; } } } catch (e) {} }
       if (pubDebut) { LOG('pub passee en ' + ((Date.now() - pubDebut) / 1000).toFixed(1) + ' s'); pubDebut = 0; }
       if (vitesseEl) { try { if (vitesseEl.playbackRate === 16) vitesseEl.playbackRate = vitesseAvant > 0 && vitesseAvant < 16 ? vitesseAvant : 1; } catch (e) {} vitesseEl = null; }
       seen = false;
