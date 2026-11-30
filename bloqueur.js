@@ -545,8 +545,8 @@
     'ytm-mini-game-card-view-model,ytm-rich-section-renderer:has(ytm-mini-game-card-view-model),ytm-rich-item-renderer:has(ytm-mini-game-card-view-model),' +
     'ytm-rich-section-renderer:has(ytm-statement-banner-renderer){display:none!important}' +
     '.ytp-ad-module,.ytp-ad-player-overlay,ytm-companion-slot,ytm-watch-metadata-app-promo-renderer{display:none!important}' +
-    '.html5-video-player.ad-showing video,.html5-video-player.ad-showing .ytp-ad-player-overlay,.html5-video-player.ad-showing .ytp-ad-module,' +
-    '.html5-video-player.ad-interrupting video{visibility:hidden!important}' +
+    '.html5-video-player.ad-showing video,.html5-video-player.ad-showing .ytp-ad-player-overlay,.html5-video-player.ad-showing .ytp-ad-module' +
+    (TV ? ',.html5-video-player.ad-interrupting video' : '') + '{visibility:hidden!important}' +
     '.ytp-unmute,.ytp-unmute *,.ytp-unmute-animated,.ytp-unmute-inner{opacity:0!important;background:transparent!important;box-shadow:none!important}';
   function style() {
     var s = document.getElementById('lw-css-pub');
@@ -718,52 +718,23 @@
      1.26 : meme principe qu'IgeBlock (lu dans son appli) : des qu'une pub est la, la video est envoyee a la fin
      (currentTime = 10000, valable meme avant que la pub soit chargee), au demarrage de chaque pub et toutes les 300 ms,
      et le bouton "Passer" est touche. Plus de x16, plus d'appui simule ni de fausse fin de pub (ils pouvaient la figer). */
+  // 1.28 : copie exacte d'IgeBlock (override.min.js) : seul le mode "ad-showing" compte, la video de la pub est envoyee
+  // a 10000 s quand elle demarre (evenement play) et toutes les 300 ms, et rien d'autre. Les sauts sur chargement
+  // (loadedmetadata...), le mode "ad-interrupting" et les relances touchaient la VRAIE video quand elle reprenait apres
+  // une pub en cours de video : elle etait envoyee a la fin.
   function pubIci(v) {
     var pl = v && v.closest && v.closest('.html5-video-player');
-    return !!(pl && (pl.classList.contains('ad-showing') || pl.classList.contains('ad-interrupting')));
-  }
-  // 1.27 : pubs en cours de video. Quand la video reprend apres la pub, YouTube garde parfois la classe "pub" un instant :
-  // la VRAIE video etait alors envoyee a la fin (et tout recommencait). On reconnait maintenant la vraie video
-  // (meme source, ou meme duree que la video) et on n'y touche jamais comme a une pub.
-  var srcContenu = '', dureeContenu = 0, dureeId = null, sautMilieu = 0;
-  function dureeVideo() {
-    var id = idPage();
-    try {
-      var pl = document.getElementById('movie_player'), r = pl && typeof pl.getPlayerResponse === 'function' ? pl.getPlayerResponse() : null;
-      var l = r && r.videoDetails && +r.videoDetails.lengthSeconds;
-      if (l > 0 && (!id || r.videoDetails.videoId === id)) return l;
-    } catch (e) {}
-    return dureeId === id ? dureeContenu : 0;
-  }
-  function estContenu(v) {
-    var src = ''; try { src = v.currentSrc || v.src || ''; } catch (e) {}
-    if (srcContenu && src === srcContenu) return true;
-    var L = dureeVideo();
-    return !!(L > 30 && isFinite(v.duration) && Math.abs(v.duration - L) < 2);
-  }
-  // pub glissee dans le flux de la video (meme lecteur, meme source) : on avance seulement de la duree restante de la pub
-  function resteAnnonce(p) {
-    var l = p ? p.querySelectorAll('[class*="ad-duration"],[class*="ad-preview"],[class*="ad-badge"],[class*="ad-text"],[class*="ad-simple"]') : [];
-    for (var i = 0; i < l.length; i++) { var m = /(\d{1,2}):(\d{2})/.exec(l[i].textContent || ''); if (m) return +m[1] * 60 + +m[2]; }
-    return 0;
+    return !!(pl && pl.classList.contains('ad-showing'));
   }
   function finPub(v) {
     if (!ACTIF || TV || !v || !pubIci(v)) return false;
-    if (estContenu(v)) {
-      var r = resteAnnonce(v.closest('.html5-video-player'));
-      if (r > 0 && Date.now() - sautMilieu > 1500) {
-        sautMilieu = Date.now();
-        LOG('pub dans le flux de la video : saut de ' + r + ' s');
-        try { v.currentTime = v.currentTime + r + 0.3; } catch (e) {}
-      }
-      return true;
-    }
-    try { if (!(isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.05)) v.currentTime = 1e4; } catch (e) {}
+    try { v.currentTime = 1e4; } catch (e) {}
     return true;
   }
-  ['play', 'playing', 'loadedmetadata', 'durationchange', 'canplay'].forEach(function (n) {
-    document.addEventListener(n, function (e) { try { if (e.target && e.target.tagName === 'VIDEO' && finPub(e.target)) window.__lwPubT = Date.now(); } catch (x) {} }, true);
-  });
+  document.addEventListener('play', function (e) {
+    try { if (e.target && e.target.tagName === 'VIDEO' && finPub(e.target)) window.__lwPubT = Date.now(); } catch (x) {}
+  }, true);
+  var tContenu = 0, tContenuId = null;
   var muted = false, mutedEl = null, seen = false, shortsPasses = new WeakSet(), vitesseEl = null, vitesseAvant = 1, pubDebut = 0;
   // Le son coupe pendant une pub est toujours remis sur le meme element (et jamais laisse coupe)
   function rendreSon(v) {
@@ -823,7 +794,7 @@
   }
   // Pub figee : le lecteur reste en mode pub sans passer a la video (pub qui ne charge pas, ou qui ne se termine pas).
   // On insiste par etapes : relance de la pub, nouveau saut, fin forcee, nouvelle demande de la video, puis rechargement.
-  var pubT0 = 0, pubSrc = '', pubEtape = 0, tContenu = 0, tContenuId = null;
+  var pubT0 = 0, pubSrc = '', pubEtape = 0;
   function pubFigee(p, v) {
     var id = idPage(), src = '';
     try { src = v.currentSrc || v.src || ''; } catch (e) {}
@@ -1007,7 +978,7 @@
     var enAttente = false;
     try { enAttente = attenteEcran(p, v); } catch (e) {}
     if (!enAttente && !IGE) debloquer(p, v);
-    var ad = !!(p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
+    var ad = !!(p && (p.classList.contains('ad-showing') || (TV && p.classList.contains('ad-interrupting'))));
     if (!IGE) fantome(p, v, ad);
     if (ad) window.__lwPubT = Date.now();
     if (TVRET) { try { tvAttente(p, v, ad); } catch (e) {} }
@@ -1022,13 +993,13 @@
         (TV ? ',ytlr-skip-button-renderer,ytlr-skip-ad-renderer,.ytlr-skip-button-renderer' : ''));
       if (sk) sk.click();
       if (!seen) { seen = true; LOG('pub detectee, saut'); if (Date.now() - dernierComptage > 20000) bump(); }
-      try { pubFigee(p, v); } catch (e) {}
+      if (TV) { try { pubFigee(p, v); } catch (e) {} }
     } else {
       pubT0 = 0; pubEtape = 0;
       try { remettreSon(p, v); } catch (e) {}
       try { boutonSon(p, v); } catch (e) {}
       var idc = idPage();
-      if (v && idc) { try { if (!v.paused && v.currentTime > 0.5) { tContenu = v.currentTime; tContenuId = idc; srcContenu = v.currentSrc || v.src || ''; if (isFinite(v.duration) && v.duration > 0) { dureeContenu = v.duration; dureeId = idc; } } } catch (e) {} }
+      if (v && idc) { try { if (!v.paused && v.currentTime > 0.5) { tContenu = v.currentTime; tContenuId = idc; } } catch (e) {} }
       if (pubDebut) { LOG('pub passee en ' + ((Date.now() - pubDebut) / 1000).toFixed(1) + ' s'); pubDebut = 0; }
       if (vitesseEl) { try { if (vitesseEl.playbackRate === 16) vitesseEl.playbackRate = vitesseAvant > 0 && vitesseAvant < 16 ? vitesseAvant : 1; } catch (e) {} vitesseEl = null; }
       seen = false;
