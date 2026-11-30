@@ -773,11 +773,23 @@
   }
   // Pub figee : le lecteur reste en mode pub sans passer a la video (pub qui ne charge pas, ou qui ne se termine pas).
   // On insiste par etapes : relance de la pub, nouveau saut, fin forcee, nouvelle demande de la video, puis rechargement.
-  var pubT0 = 0, pubSrc = '', pubEtape = 0, tContenu = 0, tContenuId = null;
+  var pubT0 = 0, pubSrc = '', pubEtape = 0, pubPos = 0, tContenu = 0, tContenuId = null;
+  // 1.26 : on n'envoie plus la pub directement a la fin. Un saut vers une partie pas encore chargee la figeait quelques
+  // secondes. On avance seulement dans ce qui est deja charge (le reste passe en x16) ; la fin n'est visee que si elle est chargee.
+  function avancerPub(v) {
+    var d = v.duration;
+    if (!isFinite(d) || d <= 0 || v.readyState < 3 || v.seeking) return;
+    var t = v.currentTime, fin = 0, b = v.buffered;
+    for (var i = 0; b && i < b.length; i++) if (b.start(i) <= t + 0.25 && b.end(i) > fin) fin = b.end(i);
+    var cible = fin >= d - 0.15 ? d : fin - 0.4;
+    if (cible - t > (cible >= d ? 0.1 : 0.8)) v.currentTime = cible;
+  }
   function pubFigee(p, v) {
     var id = idPage(), src = '';
     try { src = v.currentSrc || v.src || ''; } catch (e) {}
-    if (!pubT0 || src !== pubSrc) { pubT0 = Date.now(); pubSrc = src; pubEtape = 0; }   // nouvelle pub de la serie : on repart de zero
+    if (!pubT0 || src !== pubSrc) { pubT0 = Date.now(); pubSrc = src; pubEtape = 0; pubPos = v.currentTime; }   // nouvelle pub de la serie : on repart de zero
+    // une pub qui avance n'est pas figee : on ne la bouscule pas
+    else if (!TV && !v.paused && v.currentTime > pubPos + 0.3) { pubT0 = Date.now(); pubPos = v.currentTime; pubEtape = 0; }
     if (v.paused && !v.ended) { try { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} }
     var d = Date.now() - pubT0, dur = v.duration;
     if (d > 1800 && pubEtape < 1) {
@@ -787,7 +799,7 @@
         (v.paused ? ', en pause' : '') + ') -> lecture forcee + appui simule');
       try { if (typeof p.playVideo === 'function') p.playVideo(); } catch (e) {}
       appuiSimule(p);
-      try { if (isFinite(dur) && dur > 0.4) v.currentTime = dur - 0.3; } catch (e) {}
+      try { if (!TV) avancerPub(v); else if (isFinite(dur) && dur > 0.4) v.currentTime = dur - 0.3; } catch (e) {}
     } else if (d > 3500 && pubEtape < 2) {
       pubEtape = 2;
       LOG('pub toujours figee -> nouvel appui simule');
@@ -926,6 +938,7 @@
   var prochain = 400;
   function tour() {
     prochain = 400;
+    if (window.__lwCache) return;                              // onglet video cache (en attente du Retour) : rien a faire
     style();
     var p = document.querySelector('.html5-video-player');
     var v = document.querySelector('.html5-main-video') || document.querySelector('video');
@@ -949,7 +962,8 @@
       if (!v.muted) { v.muted = true; mutedEl = v; muted = true; }
       try { if (vitesseEl !== v) { vitesseEl = v; vitesseAvant = v.playbackRate; } if (v.playbackRate !== 16) v.playbackRate = 16; } catch (e) {}
       if (!pubDebut) pubDebut = Date.now();
-      if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) v.currentTime = v.duration;
+      if (!TV) { try { avancerPub(v); } catch (e) {} }
+      else if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) v.currentTime = v.duration;
       var sk = document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button,.ytp-ad-skip-button-slot button' +
         (TV ? ',ytlr-skip-button-renderer,ytlr-skip-ad-renderer,.ytlr-skip-button-renderer' : ''));
       if (sk) sk.click();
