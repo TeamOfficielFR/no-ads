@@ -544,6 +544,7 @@
     'ytm-promoted-sparkles-text-search-renderer,ytm-search-pyv-renderer,ytm-reel-shelf-renderer:has(ad-slot-renderer),' +
     'ytm-mini-game-card-view-model,ytm-rich-section-renderer:has(ytm-mini-game-card-view-model),ytm-rich-item-renderer:has(ytm-mini-game-card-view-model),' +
     'ytm-rich-section-renderer:has(ytm-statement-banner-renderer){display:none!important}' +
+    '.ytp-ad-module,.ytp-ad-player-overlay,ytm-companion-slot,ytm-watch-metadata-app-promo-renderer{display:none!important}' +
     '.html5-video-player.ad-showing video,.html5-video-player.ad-showing .ytp-ad-player-overlay,.html5-video-player.ad-showing .ytp-ad-module,' +
     '.html5-video-player.ad-interrupting video{visibility:hidden!important}' +
     '.ytp-unmute,.ytp-unmute *,.ytp-unmute-animated,.ytp-unmute-inner{opacity:0!important;background:transparent!important;box-shadow:none!important}';
@@ -713,7 +714,22 @@
     }, true);
   } catch (e) {}
 
-  /* ---------- 3. Secours : saute les pubs qui passeraient quand meme ---------- */
+  /* ---------- 3. Saut des pubs, comme IgeBlock ----------
+     1.26 : meme principe qu'IgeBlock (lu dans son appli) : des qu'une pub est la, la video est envoyee a la fin
+     (currentTime = 10000, valable meme avant que la pub soit chargee), au demarrage de chaque pub et toutes les 300 ms,
+     et le bouton "Passer" est touche. Plus de x16, plus d'appui simule ni de fausse fin de pub (ils pouvaient la figer). */
+  function pubIci(v) {
+    var pl = v && v.closest && v.closest('.html5-video-player');
+    return !!(pl && (pl.classList.contains('ad-showing') || pl.classList.contains('ad-interrupting')));
+  }
+  function finPub(v) {
+    if (!ACTIF || TV || !v || !pubIci(v)) return false;
+    try { if (!(isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.05)) v.currentTime = 1e4; } catch (e) {}
+    return true;
+  }
+  ['play', 'playing', 'loadedmetadata', 'durationchange', 'canplay'].forEach(function (n) {
+    document.addEventListener(n, function (e) { try { if (e.target && e.target.tagName === 'VIDEO' && finPub(e.target)) window.__lwPubT = Date.now(); } catch (x) {} }, true);
+  });
   var muted = false, mutedEl = null, seen = false, shortsPasses = new WeakSet(), vitesseEl = null, vitesseAvant = 1, pubDebut = 0;
   // Le son coupe pendant une pub est toujours remis sur le meme element (et jamais laisse coupe)
   function rendreSon(v) {
@@ -773,25 +789,23 @@
   }
   // Pub figee : le lecteur reste en mode pub sans passer a la video (pub qui ne charge pas, ou qui ne se termine pas).
   // On insiste par etapes : relance de la pub, nouveau saut, fin forcee, nouvelle demande de la video, puis rechargement.
-  var pubT0 = 0, pubSrc = '', pubEtape = 0, pubPos = 0, tContenu = 0, tContenuId = null;
-  // 1.26 : on n'envoie plus la pub directement a la fin. Un saut vers une partie pas encore chargee la figeait quelques
-  // secondes. On avance seulement dans ce qui est deja charge (le reste passe en x16) ; la fin n'est visee que si elle est chargee.
-  function avancerPub(v) {
-    var d = v.duration;
-    if (!isFinite(d) || d <= 0 || v.readyState < 3 || v.seeking) return;
-    var t = v.currentTime, fin = 0, b = v.buffered;
-    for (var i = 0; b && i < b.length; i++) if (b.start(i) <= t + 0.25 && b.end(i) > fin) fin = b.end(i);
-    var cible = fin >= d - 0.15 ? d : fin - 0.4;
-    if (cible - t > (cible >= d ? 0.1 : 0.8)) v.currentTime = cible;
-  }
+  var pubT0 = 0, pubSrc = '', pubEtape = 0, tContenu = 0, tContenuId = null;
   function pubFigee(p, v) {
     var id = idPage(), src = '';
     try { src = v.currentSrc || v.src || ''; } catch (e) {}
-    if (!pubT0 || src !== pubSrc) { pubT0 = Date.now(); pubSrc = src; pubEtape = 0; pubPos = v.currentTime; }   // nouvelle pub de la serie : on repart de zero
-    // une pub qui avance n'est pas figee : on ne la bouscule pas
-    else if (!TV && !v.paused && v.currentTime > pubPos + 0.3) { pubT0 = Date.now(); pubPos = v.currentTime; pubEtape = 0; }
+    if (!pubT0 || src !== pubSrc) { pubT0 = Date.now(); pubSrc = src; pubEtape = 0; }   // nouvelle pub de la serie : on repart de zero
     if (v.paused && !v.ended) { try { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} }
     var d = Date.now() - pubT0, dur = v.duration;
+    if (!TV) {
+      // comme IgeBlock : pas d'appui sur la pub ni de fausse fin. Au bout de 8 s seulement, la video est redemandee.
+      if (d > 8000 && pubEtape < 4 && id && typeof p.loadVideoById === 'function') {
+        pubEtape = 4;
+        var t0 = (tContenuId === id ? Math.floor(tContenu) : 0) || parseInt(new URLSearchParams(location.search).get('t'), 10) || 0;
+        LOG('pub bloquee ' + (d / 1000).toFixed(1) + ' s -> nouvelle demande de la video (t=' + t0 + ')');
+        try { p.loadVideoById(t0 > 0 ? { videoId: id, startSeconds: t0 } : id); } catch (e) {}
+      }
+      return;
+    }
     if (d > 1800 && pubEtape < 1) {
       // un appui sur la pub la debloque : on fait la meme chose (lecture demandee au lecteur + appui simule)
       pubEtape = 1;
@@ -799,7 +813,7 @@
         (v.paused ? ', en pause' : '') + ') -> lecture forcee + appui simule');
       try { if (typeof p.playVideo === 'function') p.playVideo(); } catch (e) {}
       appuiSimule(p);
-      try { if (!TV) avancerPub(v); else if (isFinite(dur) && dur > 0.4) v.currentTime = dur - 0.3; } catch (e) {}
+      try { if (isFinite(dur) && dur > 0.4) v.currentTime = dur - 0.3; } catch (e) {}
     } else if (d > 3500 && pubEtape < 2) {
       pubEtape = 2;
       LOG('pub toujours figee -> nouvel appui simule');
@@ -958,12 +972,12 @@
     if (ad) window.__lwPubT = Date.now();
     if (TVRET) { try { tvAttente(p, v, ad); } catch (e) {} }
     if (ad && v) {
-      prochain = 100;
+      prochain = TV ? 100 : 300;
       if (!v.muted) { v.muted = true; mutedEl = v; muted = true; }
-      try { if (vitesseEl !== v) { vitesseEl = v; vitesseAvant = v.playbackRate; } if (v.playbackRate !== 16) v.playbackRate = 16; } catch (e) {}
+      if (TV) { try { if (vitesseEl !== v) { vitesseEl = v; vitesseAvant = v.playbackRate; } if (v.playbackRate !== 16) v.playbackRate = 16; } catch (e) {} }
       if (!pubDebut) pubDebut = Date.now();
-      if (!TV) { try { avancerPub(v); } catch (e) {} }
-      else if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) v.currentTime = v.duration;
+      if (TV) { if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) v.currentTime = v.duration; }
+      else finPub(v);
       var sk = document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button,.ytp-ad-skip-button-slot button' +
         (TV ? ',ytlr-skip-button-renderer,ytlr-skip-ad-renderer,.ytlr-skip-button-renderer' : ''));
       if (sk) sk.click();
