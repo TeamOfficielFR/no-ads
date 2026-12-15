@@ -1,5 +1,5 @@
 {
-  "version": "2.3",
+  "version": "2.4",
   "titre": "Message a maitresse auriane",
-  "message": "tu es sur de tenir jusqu'a samedi "
+  "message": "je commence le montage ou le démontage ?"
 }
