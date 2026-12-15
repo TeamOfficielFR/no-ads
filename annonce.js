@@ -1,5 +1,5 @@
 {
-  "version": "2.4",
+  "version": "2.5",
   "titre": "Message a maitresse auriane",
-  "message": "je commence le montage ou le démontage ?"
+  "message": "Bonjour, c'est le plombier. Puis-je vous contrôler l'interieur de la tuyauterie ?"
 }
