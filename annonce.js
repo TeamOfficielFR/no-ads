@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.2",
   "titre": "Message a maitresse auriane",
-  "message": "👉 👌 ❌"
+  "message": "Je suis toute OUI 💦💦💦💦💦"
 }
