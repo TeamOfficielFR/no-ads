@@ -1,4 +1,4 @@
 {
-  "version": "1.5",
-  "message": "Corrections de Bugs rien que pour toi maitresse auriane."
+  "version": "1.6",
+  "message": "Corrections de Bugs."
 }
